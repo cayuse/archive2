@@ -24,17 +24,28 @@ namespace :intake do
     IntakeWatcher.watches.each { |name, path| puts "  and the #{name} folder #{path}#{' (not there)' unless path.directory?}" }
     puts "  (watched folders wait until the library's measurements are loaded: rake library:load_audit)" if IntakeWatcher.watches.any? && !IntakeWatcher.ready?
     last_prune = nil
-    last_watch = nil
+    # The watched folders are looked at beside the work, not between it: a look copies the next albums,
+    # which on busy disks took as long as importing one, so the queue is kept a few albums ahead.
+    watcher = IntakeWatcher.watches.any? && Thread.new do
+      while running
+        begin
+          Rails.application.executor.wrap do
+            if IntakeBatch.where(status: "queued").where("source like 'watch:%'").count < IntakeWatcher::QUEUE_AHEAD
+              IntakeWatcher.scan_all.each { |b| puts "#{Time.current.iso8601} queued #{b.name} (#{b.source})" }
+            end
+          end
+        rescue StandardError => e
+          puts "#{Time.current.iso8601} watching failed: #{e.class}: #{e.message}"
+        end
+        30.times { sleep 1 if running }
+      end
+    end
     while running
       if (batch = IntakeBatch.claim_next)
         puts "#{Time.current.iso8601} batch #{batch.id} (#{batch.name})"
         IntakeProcessor.new(batch).run
         puts "#{Time.current.iso8601}   #{batch.reload.counts.inspect}#{" ERROR #{batch.error}" if batch.error}"
       else
-        if IntakeWatcher.watches.any? && (last_watch.nil? || last_watch < 1.minute.ago)
-          IntakeWatcher.scan_all.each { |b| puts "#{Time.current.iso8601} queued #{b.name} (#{b.source})" }
-          last_watch = Time.current
-        end
         if last_prune.nil? || last_prune < 1.hour.ago
           cleared = Intake.prune_originals
           puts "#{Time.current.iso8601} removed the kept originals of #{cleared} old drops" if cleared.positive?
@@ -43,6 +54,7 @@ namespace :intake do
         sleep 3
       end
     end
+    watcher&.join
   end
 
   desc "Deal with every waiting drop, then stop"

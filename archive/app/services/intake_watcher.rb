@@ -23,6 +23,8 @@ class IntakeWatcher
   # units queued per look: a backlog (Lidarr delivered 321 GB before the first look) is taken a few
   # albums at a time, so copying and importing take turns instead of copying everything first
   UNITS_PER_SCAN = 5
+  # the worker keeps this many watched albums queued ahead of the one it is importing
+  QUEUE_AHEAD = 3
 
   def self.watches
     ENV.fetch("INTAKE_WATCH", "").split(";").filter_map do |pair|
