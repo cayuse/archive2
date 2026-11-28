@@ -75,7 +75,9 @@ replaces a file with an upgrade. The watched folders are never written to. Batch
 | Measuring, merging | `AudioAudit` (`lib/audio_audit`), `SongMerger`, `CopyRanking`, `Fingerprint` (`LIBRARY_QUALITY.md`) |
 | Dropping from the server's own disk | `rake "intake:drop[/path/to/folder,user@example.com]"` |
 
-Only one worker runs at a time (a Postgres advisory lock). Stopping it mid-drop is safe: the next
+Only one worker runs at a time (a Postgres advisory lock). Within a folder it measures and retags
+`INTAKE_MEASURE_WORKERS` files at once (default 8, at low priority so Jellyfin and the database come
+first on bigballs); filing into the library goes one file at a time. Stopping it mid-drop is safe: the next
 worker carries on from what is left in `work/<batch>/`.
 
 MusicBrainz is optional by design: with `MUSICBRAINZ_URL` unset or the mirror down, files are

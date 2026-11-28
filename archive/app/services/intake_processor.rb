@@ -26,6 +26,8 @@
 # still to do, and finished items are skipped.
 class IntakeProcessor
   FORMATS = { "oga" => "ogg", "opus" => "ogg" }.freeze   # Song#file_format for extensions outside its list
+  # files of one folder measured at once (each a low-priority process; bigballs has 12 threads)
+  MEASURE_WORKERS = (ENV["INTAKE_MEASURE_WORKERS"].presence || 8).to_i.clamp(1, 32)
 
   def initialize(batch, mirror: MusicbrainzMirror.default, acoustid: AcoustidClient.default, log: Rails.logger)
     @batch = batch
@@ -156,7 +158,7 @@ class IntakeProcessor
   # --- 4 to 8. a folder's worth of new audio ---
 
   def import_folder(folder)
-    folder.each { |file| file[:audit] = audit(file) }
+    measure_all(folder)
     matches = begin
       @mirror ? MusicbrainzMatcher.new(@mirror).match(folder.map { |f| { id: f[:rel], tags: f[:tags] } }) : {}
     rescue StandardError => e
@@ -164,7 +166,39 @@ class IntakeProcessor
       {}
     end
     identify_by_sound(folder, matches)
+    # tagging is file work only (each file decoded twice to prove the audio did not change): done side
+    # by side like the measuring; filing into the library then goes one file at a time
+    in_parallel(folder) { |file| prepare(file, matches[file[:rel]]) }
     folder.each { |file| import(file, matches[file[:rel]]) }
+  end
+
+  # Measures the folder's files MEASURE_WORKERS at a time. Measuring is a subprocess per file, so the
+  # threads only wait; nothing here touches the database.
+  def measure_all(folder) = in_parallel(folder) { |file| file[:audit] = audit(file) }
+
+  def in_parallel(folder)
+    queue = Queue.new
+    folder.each { |f| queue << f }
+    Array.new([ MEASURE_WORKERS, folder.size ].min) do
+      Thread.new do
+        while (file = (queue.pop(true) rescue nil))
+          yield file
+        end
+      end
+    end.each(&:join)
+  end
+
+  # Everything about one file that touches only the file: the original kept, the tags rewritten and read
+  # back. Errors are kept for import, which reports them for that file.
+  def prepare(file, match)
+    # MusicBrainz's values where it knows the file; what MusicBrainz does not describe (genre, composer,
+    # language) stays as the file had it
+    file[:wanted] = file[:tags].merge(match.to_h.except("match").compact)
+    keep_original(file[:rel], move: false) unless @batch.watched?
+    file[:note] = retag(file[:path], file[:wanted])
+    file[:final] = TagScanner.scan(file[:path])
+  rescue StandardError => e
+    file[:error] = e
   end
 
   # The file's measurement (lib/audio_audit), or nil when it cannot be measured: it is then imported
@@ -198,11 +232,8 @@ class IntakeProcessor
 
   def import(file, match)
     rel, path = file[:rel], file[:path]
-    # MusicBrainz's values where it knows the file; what MusicBrainz does not describe (genre, composer,
-    # language) stays as the file had it
-    wanted = file[:tags].merge(match.to_h.except("match").compact)
-    keep_original(rel, move: false) unless @batch.watched?
-    note = retag(path, wanted)
+    raise file[:error] if file[:error]
+    wanted, note = file[:wanted], file[:note]
 
     # stored first and outright: inside the transaction Active Storage would put off the upload until
     # commit, by which time the file is closed
@@ -214,7 +245,7 @@ class IntakeProcessor
                              original_filename: File.basename(rel).first(255), processing_status: "processing",
                              file_format: format_of(rel), file_size: File.size(path))
       created.audio_file.attach(blob)
-      final = TagScanner.scan(path)
+      final = file[:final]
       created.create_file_tag!(final.slice(*SongFileTag.column_names).except("id", "song_id").merge(
         blob_key: blob.key, blob_checksum: blob.checksum, scanned_at: Time.current))
       LibraryImporter.new(created, final, musicbrainz: @mirror).apply!

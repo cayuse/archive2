@@ -3,6 +3,8 @@
 # (library_tools/audit), so a new file's numbers compare directly with every stored song's.
 module AudioAudit
   CLI = Rails.root.join("lib", "audio_audit", "cli.py").to_s
+  # measured at low priority: on bigballs Jellyfin, Postgres and the web app always come first
+  NICE = %w[nice -n 10].freeze
   class Error < StandardError; end
 
   module_function
@@ -10,7 +12,7 @@ module AudioAudit
   # The parsed JSON for a file on disk. Raises AudioAudit::Error when it cannot be measured.
   def measure(path, format = nil)
     # each ffmpeg / fpcalc run inside has its own time limit (measure.py TIMEOUT), so this returns
-    out, err, status = Open3.capture3("python3", "-I", CLI, path.to_s, *[ format ].compact)
+    out, err, status = Open3.capture3(*NICE, "python3", "-I", CLI, path.to_s, *[ format ].compact)
     json = JSON.parse(out.presence || "{}")
     raise Error, json["error"] || err.lines.last.to_s.strip.presence || "no result" unless status.success? && json["evaluation"]
     json

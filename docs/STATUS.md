@@ -199,7 +199,7 @@ Runs on Ruby 3.4.13 and Rails 8.1 since 2026-11-25 (was 3.2.5 / 8.0.2, both past
   albums and genres by name the old way and trust client-supplied names, and do not measure or merge;
   they should go through `LibraryImporter` or the Drop Box. `AudioFileProcessor` is only used by those
   paths now. AcoustID lookups are built but need `ACOUSTID_KEY` in `production.env`.
-- **Library quality (built 2026-11-28, `docs/reference/LIBRARY_QUALITY.md`)**. Every Drop Box file is
+- **Library quality (built 2026-11-28; the intake measures and tags 8 files at a time, `INTAKE_MEASURE_WORKERS`, `docs/reference/LIBRARY_QUALITY.md`)**. Every Drop Box file is
   measured, fingerprinted and merged with the library's copies (hidden, never deleted; Restore on
   `/library/quality`); Lidarr's root folder and `/datatank/downloads/music` are watched. Not done: the
   audit's 12,740 duplicate copies in the existing library are not hidden (a one-off pass, the owner's
