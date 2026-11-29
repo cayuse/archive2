@@ -46,13 +46,27 @@ class IntakeWatcher
   end
 
   # Looks at the watched folders once and queues up to +limit+ units. Returns the batches it queued.
+  # Each folder gets its share of the look first, so an album dropped by hand is taken within minutes
+  # even while Lidarr has thousands waiting; a share a folder does not use goes to the others.
   def self.scan_all(now: Time.current, log: Rails.logger, limit: UNITS_PER_SCAN)
     user = self.user
     return [] unless user && ready?
-    watches.each_with_object([]) do |(name, root), queued|
-      break queued if queued.size >= limit
-      queued.concat(new(name, root, user: user, now: now, log: log).scan(limit: limit - queued.size))
+    folders = watches.map { |name, root| new(name, root, user: user, now: now, log: log) }
+    return [] if folders.empty?
+    share = (limit.to_f / folders.size).ceil
+    queued = []
+    full = folders.select do |folder|
+      room = [ share, limit - queued.size ].min
+      next false if room <= 0
+      got = folder.scan(limit: room)
+      queued.concat(got)
+      got.size == room   # may have more
     end
+    full.each do |folder|
+      break if queued.size >= limit
+      queued.concat(folder.scan(limit: limit - queued.size))
+    end
+    queued
   end
 
   # A batch a stopped worker left half-copied: its files were never marked as taken, so they are

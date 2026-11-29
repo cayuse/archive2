@@ -76,6 +76,22 @@ class IntakeWatcherTest < ActiveSupport::TestCase
     end
   end
 
+  test "a hand drop is taken on the next look even while the Lidarr folder has a backlog" do
+    lidarr = @root.join("lidarr")
+    drop = @root.join("drop")
+    7.times { |i| put("lidarr/Artist #{i}/Album/01.flac") }
+    put("drop/Bought/01.m4a")
+    SongMeasurement.create!(song: songs(:one), measure_version: 2, score_version: 1, verdict: "ok", measured_at: Time.current)
+    with_env("INTAKE_WATCH" => "lidarr=#{lidarr};drop=#{drop}", "INTAKE_WATCH_USER" => nil) do
+      first = IntakeWatcher.scan_all(now: @later)
+      assert_equal IntakeWatcher::UNITS_PER_SCAN, first.size
+      assert_includes first.map(&:name), "drop: Bought"
+      # the drop folder's unused share goes back to Lidarr
+      assert_equal 7 - (IntakeWatcher::UNITS_PER_SCAN - 1), IntakeWatcher.scan_all(now: @later).size
+      assert_empty IntakeWatcher.scan_all(now: @later)
+    end
+  end
+
   test "a batch a stopped worker left half-copied is removed, and its files are taken again" do
     put("Band/Album/01.mp3")
     half = IntakeBatch.create!(user: @user, name: "lidarr: Band/Album", source: "watch:lidarr")
